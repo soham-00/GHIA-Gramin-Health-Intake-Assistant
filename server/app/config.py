@@ -106,7 +106,7 @@ class Settings(BaseSettings):
 
     # Database Configuration
     database_type: DatabaseType = DatabaseType.SQLITE
-    database_url: str = Field(default="sqlite:///./data/ghia.db")
+    database_url: str = Field(default="sqlite:///ghia.db")
     database_pool_size: int = Field(default=5, ge=1, le=50)
     database_max_overflow: int = Field(default=10, ge=0, le=100)
     database_pool_timeout: int = Field(default=30, ge=5, le=120)

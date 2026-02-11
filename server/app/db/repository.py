@@ -24,6 +24,11 @@ def save_intake(state: Dict) -> int:
             "duration": state.get("duration"),
             "severity": state.get("severity"),
             "associated_symptoms": state.get("associated_symptoms", []),
+            "patient_name": state.get("patient_name"),
+            "location": state.get("location"),
+            "dob": state.get("dob"),
+            "height": state.get("height"),
+            "weight": state.get("weight"),
         }
         
         record_id = save_intake_record(

@@ -164,10 +164,14 @@ from typing import List
 import logging
 from datetime import datetime
 
-from app.db.database import get_all_intakes, get_intake_by_id, get_connection
+from app.db.database import get_all_intakes, get_intake_by_id, get_connection, update_intake_notes
+from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+class DoctorNotesRequest(BaseModel):
+    notes: str
 
 
 @router.get("/intakes")
@@ -198,6 +202,21 @@ async def get_intake(record_id: int):
         raise
     except Exception as e:
         logger.error(f"Failed to fetch intake {record_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/intakes/{record_id}/notes")
+async def save_doctor_notes(record_id: int, request: DoctorNotesRequest):
+    """
+    Save doctor notes for an intake record.
+    """
+    try:
+        logger.info(f"📝 Saving notes for record {record_id}: {request.notes[:50]}...")
+        update_intake_notes(record_id, request.notes)
+        logger.info(f"✅ Notes saved successfully for record {record_id}")
+        return {"status": "success", "message": "Notes saved"}
+    except Exception as e:
+        logger.error(f"❌ Failed to save notes for {record_id}: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

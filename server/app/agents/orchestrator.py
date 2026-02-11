@@ -84,6 +84,12 @@ class GHIAState(TypedDict):
     age_group: Optional[str]
     gender: Optional[str]
     is_pregnant: Optional[bool]
+    # New Fields
+    patient_name: Optional[str]
+    location: Optional[str]
+    dob: Optional[str]
+    height: Optional[str]
+    weight: Optional[str]
 
     # Agent decisions and trace
     agent_decisions: List[Dict]
@@ -133,10 +139,13 @@ def create_initial_state(
     patient_id: str = None,
     phc_id: str = None,
     conversation_history: List[Dict] = None,
+    additional_data: Dict[str, Any] = None,
 ) -> GHIAState:
     """Create initial state for the pipeline"""
     settings = get_settings()
     normalized_text, mapped_phrases = normalize_hinglish_text(raw_transcript)
+    
+    data = additional_data or {}
 
     return GHIAState(
         session_id=session_id
@@ -158,9 +167,14 @@ def create_initial_state(
         medical_history=None,
         current_medications=[],
         allergies=[],
-        age_group=None,
-        gender=None,
-        is_pregnant=None,
+        age_group=data.get("age"),
+        gender=data.get("gender"),
+        is_pregnant=data.get("is_pregnant"),
+        patient_name=data.get("patient_name"),
+        location=data.get("location"),
+        dob=data.get("dob"),
+        height=data.get("height"),
+        weight=data.get("weight"),
         agent_decisions=[],
         agent_reflections=[],
         risk_level=RiskLevel.ROUTINE,
@@ -291,7 +305,18 @@ NOW EXTRACT FROM THE CURRENT STATEMENT. Return ONLY valid JSON:
         extracted = json.loads(response_text)
 
         # Update state
-        state["chief_complaint"] = extracted.get("chief_complaint")
+        raw_cc = extracted.get("chief_complaint")
+        state["chief_complaint"] = raw_cc
+        
+        # Enforce English Chief Complaint
+        if raw_cc and state.get("language_detected", "en") != "en":
+            try:
+                translated_cc = await translator.translate_to_english(raw_cc, state["language_detected"])
+                state["chief_complaint"] = translated_cc
+                logger.info(f"Translated Chief Complaint: {raw_cc} -> {translated_cc}")
+            except Exception as e:
+                logger.warning(f"Failed to translate chief complaint: {e}")
+
         state["symptoms"] = extracted.get("symptoms", [])
         state["duration"] = extracted.get("duration") or extract_duration(
             state["normalized_text"]
@@ -317,6 +342,7 @@ NOW EXTRACT FROM THE CURRENT STATEMENT. Return ONLY valid JSON:
                 "action": "extracted_symptoms",
                 "details": {
                     "chief_complaint": state["chief_complaint"],
+                    "original_cc": raw_cc,
                     "symptom_count": len(state["symptoms"]),
                     "confidence": state["extraction_confidence"],
                 },
@@ -801,6 +827,29 @@ async def output_agent(state: GHIAState) -> GHIAState:
 
     llm_service = get_llm_service()
 
+    # Map language codes to full names and scripts for the LLM prompt
+    language_map = {
+        "hi": ("Hindi", "Devanagari script"),
+        "bn": ("Bengali", "Bengali script"),
+        "ta": ("Tamil", "Tamil script"),
+        "te": ("Telugu", "Telugu script"),
+        "mr": ("Marathi", "Devanagari script"),
+        "en": ("English", "Latin script"),
+    }
+
+    user_lang = state.get("language", "hi")
+    lang_name, lang_script = language_map.get(user_lang, ("Hindi", "Devanagari script"))
+
+    # If the user's language is English or a mixed language, the local summary is also English
+    is_local_english = user_lang == "en"
+
+    if is_local_english:
+        local_summary_instruction = "2. Local language summary: Same as English summary (user selected English)"
+        local_summary_example = '"summary_local": "Same clinical summary as English..."'
+    else:
+        local_summary_instruction = f"2. {lang_name} summary: Patient-friendly, in {lang_script} (2-3 sentences)"
+        local_summary_example = f'"summary_local": "Patient summary in {lang_name} using {lang_script}..."'
+
     prompt = f"""Create comprehensive medical summaries for a patient intake.
 
 CASE DETAILS:
@@ -813,23 +862,25 @@ CASE DETAILS:
 
 REQUIREMENTS:
 1. English summary: Clinical, professional, for doctor dashboard (2-3 sentences)
-2. Hindi summary: Patient-friendly, in Devanagari script (2-3 sentences)
+{local_summary_instruction}
 3. Recommended action: Specific, actionable guidance
 4. Urgency explanation: Why this risk level was assigned
+
+IMPORTANT: For any mixed language content (e.g. Hindi-English mix), always use English.
 
 Return JSON:
 {{
     "summary_english": "Clinical summary for healthcare worker...",
-    "summary_hindi": "मरीज़ के लिए सारांश...",
+    {local_summary_example},
     "recommended_action": "Specific next steps...",
     "urgency_explanation": "This case is {state.get("risk_level", "moderate").value} because...",
-    "patient_instructions_hindi": "मरीज़ के लिए निर्देश..."
+    "patient_instructions_local": "Patient instructions in {lang_name}..."
 }}"""
 
     try:
         response = await llm_service.invoke(
             messages=[HumanMessage(content=prompt)],
-            system_prompt="You are a medical documentation specialist creating bilingual summaries.",
+            system_prompt=f"You are a medical documentation specialist creating bilingual summaries. Generate the local summary in {lang_name} ({lang_script}).",
         )
 
         response_text = response.strip()
@@ -839,7 +890,8 @@ Return JSON:
         result = json.loads(response_text)
 
         state["summary_english"] = result.get("summary_english", "Summary unavailable")
-        state["summary_hindi"] = result.get("summary_hindi", "सारांश उपलब्ध नहीं है")
+        # Use summary_local if available, fallback to summary_hindi for backward compatibility
+        state["summary_hindi"] = result.get("summary_local", result.get("summary_hindi", "Summary unavailable"))
         state["recommended_action"] = result.get(
             "recommended_action", "Consult physician"
         )
@@ -852,7 +904,7 @@ Return JSON:
             f"Patient reports {state.get('chief_complaint', 'health issues')}. Risk level: {state.get('risk_level', RiskLevel.MODERATE).value}."
         )
         state["summary_hindi"] = (
-            f"मरीज़ को {state.get('chief_complaint', 'स्वास्थ्य समस्या')} की शिकायत है।"
+            f"Patient reports {state.get('chief_complaint', 'health issues')}."
         )
         state["recommended_action"] = "Medical consultation recommended"
 
@@ -863,9 +915,10 @@ Return JSON:
             "action": "generated_summaries",
             "details": {
                 "has_english": bool(state["summary_english"]),
-                "has_hindi": bool(state["summary_hindi"]),
+                "has_local": bool(state["summary_hindi"]),
+                "local_language": lang_name,
             },
-            "reasoning": "Generated bilingual summaries for dashboard and patient",
+            "reasoning": f"Generated bilingual summaries (English + {lang_name}) for dashboard and patient",
             "confidence": 0.9,
         }
     )
@@ -957,6 +1010,7 @@ async def run_agent_pipeline(
     patient_id: str = None,
     phc_id: str = None,
     conversation_history: List[Dict] = None,
+    additional_data: Dict[str, Any] = None,
 ) -> Dict[str, Any]:
     """
     Run the full multi-agent pipeline on a transcript.
@@ -979,6 +1033,7 @@ async def run_agent_pipeline(
         patient_id=patient_id,
         phc_id=phc_id,
         conversation_history=conversation_history,
+        additional_data=additional_data,
     )
 
     graph = get_graph()

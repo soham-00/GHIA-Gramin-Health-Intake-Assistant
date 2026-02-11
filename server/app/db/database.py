@@ -116,7 +116,8 @@ def init_db():
 
     new_columns = [
         "phc_id", "age_group", "gender", "associated_symptoms_json",
-        "medical_history", "agent_decisions_json", "follow_up_questions_json"
+        "medical_history", "agent_decisions_json", "follow_up_questions_json",
+        "doctor_notes", "patient_name", "location", "dob", "height", "weight"
     ]
 
     for col in new_columns:
@@ -188,8 +189,9 @@ def save_intake_record(
         associated_symptoms_json, medical_history, age_group, gender,
         risk_level, agent_decisions_json,
         summary_english, summary_hindi,
-        follow_up_questions_json, recommended_action
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        follow_up_questions_json, recommended_action,
+        patient_name, location, dob, height, weight
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """,
         (
             datetime.utcnow().isoformat(),
@@ -209,6 +211,11 @@ def save_intake_record(
             summary_hindi,
             json.dumps(follow_up_questions, ensure_ascii=False),
             recommended_action,
+            intake_data.get("patient_name"),
+            intake_data.get("location"),
+            intake_data.get("dob"),
+            intake_data.get("height"),
+            intake_data.get("weight"),
         ),
     )
 
@@ -217,6 +224,18 @@ def save_intake_record(
     conn.close()
 
     return record_id
+
+
+def update_intake_notes(record_id: int, notes: str):
+    """Update doctor notes for an intake record"""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "UPDATE intake_records SET doctor_notes = ? WHERE id = ?",
+        (notes, record_id)
+    )
+    conn.commit()
+    conn.close()
 
 
 def get_all_intakes() -> List[Dict]:
@@ -228,7 +247,8 @@ def get_all_intakes() -> List[Dict]:
     SELECT id, created_at, chief_complaint, risk_level,
            summary_english, summary_hindi, symptoms_json,
            associated_symptoms_json, duration, severity,
-           recommended_action
+           recommended_action, age_group, gender, medical_history, phc_id,
+           patient_name
     FROM intake_records
     ORDER BY created_at DESC
     """)
@@ -255,6 +275,11 @@ def get_all_intakes() -> List[Dict]:
                 "duration": row["duration"],
                 "severity": row["severity"],
                 "recommended_action": row["recommended_action"],
+                "age_group": row["age_group"],
+                "gender": row["gender"],
+                "medical_history": row["medical_history"],
+                "phc_id": row["phc_id"],
+                "patient_name": row["patient_name"] if "patient_name" in row.keys() else None,
             }
         )
 
@@ -295,4 +320,14 @@ def get_intake_by_id(record_id: int) -> Optional[Dict]:
         if row["follow_up_questions_json"]
         else [],
         "recommended_action": row["recommended_action"],
+        "age_group": row["age_group"],
+        "gender": row["gender"],
+        "medical_history": row["medical_history"],
+        "phc_id": row["phc_id"],
+        "doctor_notes": row["doctor_notes"] if "doctor_notes" in row.keys() else "",
+        "patient_name": row["patient_name"] if "patient_name" in row.keys() else None,
+        "location": row["location"] if "location" in row.keys() else None,
+        "dob": row["dob"] if "dob" in row.keys() else None,
+        "height": row["height"] if "height" in row.keys() else None,
+        "weight": row["weight"] if "weight" in row.keys() else None,
     }

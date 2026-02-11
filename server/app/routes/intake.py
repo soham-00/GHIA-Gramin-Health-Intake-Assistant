@@ -42,6 +42,13 @@ class PatientIntakeRequest(BaseModel):
     known_conditions: Optional[str] = None
     medications: Optional[str] = None
     is_pregnant: bool = False
+    
+    # New Fields
+    patient_name: Optional[str] = None
+    location: Optional[str] = None
+    dob: Optional[str] = None
+    height: Optional[str] = None
+    weight: Optional[str] = None
     consent_given: bool = False
     phc_id: Optional[str] = None
 
@@ -118,7 +125,13 @@ async def process_intake(
         "chief_complaint": request.chief_complaint or request.transcript,
         "known_conditions": request.known_conditions,
         "medications": request.medications,
+        "medications": request.medications,
         "is_pregnant": request.is_pregnant,
+        "patient_name": request.patient_name,
+        "location": request.location,
+        "dob": request.dob,
+        "height": request.height,
+        "weight": request.weight,
     }
 
     symptoms = request.symptoms
@@ -182,7 +195,7 @@ async def process_intake(
             treatment_plan=data.get("treatment_plan", {}),
             flags=data.get("flags", []),
             follow_up_questions=_generate_follow_up_questions(data),
-            summary_hindi=_generate_summary_hindi(data),
+            summary_hindi=_generate_summary_hindi(data, request.language),
             summary_english=_generate_summary_english(data),
             requires_review=data.get("urgency", {}).get("level")
             in ["emergency", "urgent"],
@@ -218,6 +231,12 @@ async def process_audio_intake(
     language: str = Form("hi"),
     phc_id: Optional[str] = Form(None),
     consent_given: bool = Form(False),
+    # New Fields
+    patient_name: Optional[str] = Form(None),
+    location: Optional[str] = Form(None),
+    dob: Optional[str] = Form(None),
+    height: Optional[str] = Form(None),
+    weight: Optional[str] = Form(None),
     background_tasks: BackgroundTasks = None,
 ):
     """Process audio recording for patient intake."""
@@ -249,7 +268,7 @@ async def process_audio_intake(
         logger.info(
             f"Transcribing audio: {len(audio_bytes)} bytes, language: {language}"
         )
-        transcript, detected_lang = await transcribe_audio(audio_bytes, language)
+        transcript, detected_lang = await transcribe_audio(audio_bytes, language, audio.filename)
 
         if not transcript:
             logger.warning("Transcription returned empty result")
@@ -266,6 +285,15 @@ async def process_audio_intake(
             language=detected_lang or language,
             patient_id=patient_id,
             phc_id=phc_id or settings.default_phc_id,
+            additional_data={
+                "patient_name": patient_name,
+                "age": age,
+                "gender": gender,
+                "location": location,
+                "dob": dob,
+                "height": height,
+                "weight": weight
+            }
         )
 
         return result
@@ -304,6 +332,9 @@ async def process_text_intake(
     except Exception as e:
         logger.exception(f"Text intake processing failed: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+
 
 
 @router.post("/demo")
@@ -345,31 +376,41 @@ def _generate_follow_up_questions(data: Dict[str, Any]) -> List[str]:
     return questions[:5]
 
 
-def _generate_summary_hindi(data: Dict[str, Any]) -> str:
-    """Generate Hindi summary."""
+def _generate_summary_hindi(data: Dict[str, Any], language: str = "hi") -> str:
+    """Generate summary in user's local language."""
     urgency = data.get("urgency", {}).get("level", "routine")
     symptoms = data.get("symptom_analysis", {}).get("symptoms", [])
     treatment = data.get("treatment_plan", {})
 
-    urgency_hindi = {
-        "emergency": "आपातकालीन",
-        "urgent": "तत्काल",
-        "moderate": "मध्यम",
-        "routine": "सामान्य",
-    }.get(urgency, "सामान्य")
+    # Multi-language urgency labels
+    urgency_labels = {
+        "hi": {"emergency": "आपातकालीन", "urgent": "तत्काल", "moderate": "मध्यम", "routine": "सामान्य",
+               "status": "स्थिति", "symptoms": "लक्षण", "referral": "रेफरल आवश्यक", "followup": "दिन में फॉलो-अप करें"},
+        "bn": {"emergency": "জরুরি", "urgent": "তাৎক্ষণিক", "moderate": "মাঝারি", "routine": "সাধারণ",
+               "status": "অবস্থা", "symptoms": "লক্ষণ", "referral": "রেফারেল প্রয়োজন", "followup": "দিনের মধ্যে ফলো-আপ করুন"},
+        "ta": {"emergency": "அவசரம்", "urgent": "அவசரமான", "moderate": "மிதமான", "routine": "வழக்கமான",
+               "status": "நிலை", "symptoms": "அறிகுறிகள்", "referral": "பரிந்துரை தேவை", "followup": "நாட்களில் பின்தொடர்தல்"},
+        "te": {"emergency": "అత్యవసరం", "urgent": "తక్షణం", "moderate": "మధ్యస్థం", "routine": "సాధారణ",
+               "status": "స్థితి", "symptoms": "లక్షణాలు", "referral": "రెఫెరల్ అవసరం", "followup": "రోజుల్లో ఫాలో-అప్ చేయండి"},
+        "mr": {"emergency": "आणीबाणी", "urgent": "तातडीचे", "moderate": "मध्यम", "routine": "नियमित",
+               "status": "स्थिती", "symptoms": "लक्षणे", "referral": "रेफरल आवश्यक", "followup": "दिवसांत फॉलो-अप करा"},
+    }
+
+    labels = urgency_labels.get(language, urgency_labels["hi"])
+    urgency_local = labels.get(urgency, labels["routine"])
 
     symptom_names = [
         s.get("name", str(s)) if isinstance(s, dict) else str(s) for s in symptoms[:3]
     ]
 
-    summary = f"स्थिति: {urgency_hindi}। "
+    summary = f"{labels['status']}: {urgency_local}। "
     if symptom_names:
-        summary += f"लक्षण: {', '.join(symptom_names)}। "
+        summary += f"{labels['symptoms']}: {', '.join(symptom_names)}। "
 
     if treatment.get("referral_needed"):
-        summary += "रेफरल आवश्यक। "
+        summary += f"{labels['referral']}। "
     elif treatment.get("follow_up_days"):
-        summary += f"{treatment['follow_up_days']} दिन में फॉलो-अप करें।"
+        summary += f"{treatment['follow_up_days']} {labels['followup']}।"
 
     return summary
 
@@ -412,14 +453,24 @@ async def _save_intake_background(
 ):
     """Background task to save intake record."""
     try:
+        symptom_analysis = result.get("symptom_analysis", {})
+        english_complaint = symptom_analysis.get("chief_complaint_english")
+
         intake_data = {
-            "chief_complaint": patient_data.get("chief_complaint"),
-            "symptoms": result.get("symptom_analysis", {}).get("symptoms", []),
+            "chief_complaint": english_complaint or patient_data.get("chief_complaint"),
+            "symptoms": symptom_analysis.get("symptoms", []),
             "duration": patient_data.get("duration"),
-            "severity": result.get("symptom_analysis", {}).get("severity"),
-            "associated_symptoms": result.get("symptom_analysis", {}).get(
-                "associated_symptoms", []
-            ),
+            "severity": symptom_analysis.get("severity"),
+            "associated_symptoms": symptom_analysis.get("associated_symptoms", []),
+            # Pass through new fields
+            "patient_name": patient_data.get("patient_name"),
+            "location": patient_data.get("location"),
+            "dob": patient_data.get("dob"),
+            "height": patient_data.get("height"),
+            "weight": patient_data.get("weight"),
+            "age_group": patient_data.get("age"), # Ensure age is passed
+            "gender": patient_data.get("gender"), # Ensure gender is passed
+            "medical_history": patient_data.get("known_conditions"), # Map known conditions
         }
 
         urgency = result.get("urgency", {}).get("level", "routine")

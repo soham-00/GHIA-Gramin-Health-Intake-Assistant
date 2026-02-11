@@ -40,6 +40,7 @@ class SymptomAnalysis:
     progression: str
     associated_symptoms: List[str]
     red_flags: List[str]
+    chief_complaint_english: Optional[str] = None
 
     def has_red_flags(self) -> bool:
         return len(self.red_flags) > 0
@@ -155,6 +156,7 @@ Output analysis in valid JSON format."""
                     "severity": symptom_analysis.severity,
                     "red_flags": symptom_analysis.red_flags,
                     "progression": symptom_analysis.progression,
+                    "chief_complaint_english": symptom_analysis.chief_complaint_english,
                 },
                 "urgency": {
                     "level": urgency.value,
@@ -211,13 +213,14 @@ Patient: Age {patient_data.get("age", "Unknown")}, {patient_data.get("gender", "
 Symptoms: {", ".join(symptoms) if symptoms else patient_data.get("chief_complaint", "Not specified")}
 Duration: {patient_data.get("duration", "Not specified")}
 
-Provide JSON: {{"symptoms": [{{"name": "x", "severity": "mild/moderate/severe"}}], "overall_severity": "mild/moderate/severe", "progression": "improving/stable/worsening", "associated_symptoms": [], "red_flags": []}}"""
+Provide JSON: {{"chief_complaint_english": "Brief 1-sentence medical summary in English", "symptoms": [{{"name": "x", "severity": "mild/moderate/severe"}}], "overall_severity": "mild/moderate/severe", "progression": "improving/stable/worsening", "associated_symptoms": [], "red_flags": []}}"""
 
         try:
             response = await self.generate(prompt, context)
             data = self._parse_json(response)
             detected_red_flags = self._detect_red_flags(symptoms, patient_data)
             return SymptomAnalysis(
+                chief_complaint_english=data.get("chief_complaint_english"),
                 symptoms=data.get("symptoms", [{"name": s} for s in symptoms]),
                 duration=patient_data.get("duration"),
                 severity=data.get("overall_severity", "moderate"),
@@ -227,6 +230,7 @@ Provide JSON: {{"symptoms": [{{"name": "x", "severity": "mild/moderate/severe"}}
             )
         except:
             return SymptomAnalysis(
+                chief_complaint_english=None,
                 symptoms=[{"name": s} for s in symptoms],
                 duration=patient_data.get("duration"),
                 severity="moderate",

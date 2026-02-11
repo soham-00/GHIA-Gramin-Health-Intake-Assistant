@@ -95,12 +95,19 @@ class FasterWhisperASR:
 def get_asr_model():
     return FasterWhisperASR.get_instance()
 
-async def transcribe_audio(audio_bytes: bytes, language: str = "hi") -> Tuple[str, str]:
+async def transcribe_audio(audio_bytes: bytes, language: str = "hi", filename: str = None) -> Tuple[str, str]:
     """
     Main entry point for Orchestrator.
     """
+    # Determine suffix based on filename or default to .wav
+    suffix = ".wav"
+    if filename:
+        _, ext = os.path.splitext(filename)
+        if ext:
+            suffix = ext
+
     # 1. Save temp file (faster-whisper likes file paths)
-    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as f:
         f.write(audio_bytes)
         temp_path = f.name
     

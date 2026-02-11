@@ -1,8 +1,9 @@
 """FastAPI Application Entry Point"""
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 from contextlib import asynccontextmanager
 import os
 
@@ -73,17 +74,29 @@ if ENHANCED_INTAKE_AVAILABLE:
 
 
 
-@app.get("/")
-def root():
+# Mount static assets
+if os.path.exists("frontend/dist/assets"):
+    app.mount("/assets", StaticFiles(directory="frontend/dist/assets"), name="assets")
+
+@app.get("/{full_path:path}")
+async def serve_spa(full_path: str):
+    # Skip API routes
+    if full_path.startswith("api") or full_path.startswith("docs") or full_path.startswith("openapi.json"):
+        raise HTTPException(status_code=404)
+        
+    # Check if specific file exists in dist
+    file_path = os.path.join("frontend", "dist", full_path)
+    if os.path.exists(file_path) and os.path.isfile(file_path):
+        return FileResponse(file_path)
+        
+    # Fallback to index.html for SPA routing
+    index_path = "frontend/dist/index.html"
+    if os.path.exists(index_path):
+        return FileResponse(index_path)
+        
     return {
-        "name": settings.app_name,
-        "status": "running",
-        "docs": "/docs",
-        "endpoints": {
-            "intake": "/api/intake",
-            "dashboard": "/api/dashboard",
-            "livekit": "/api/livekit",
-        },
+        "message": "Frontend not built. Please run 'npm run build' in frontend directory.",
+        "status": "backend_only"
     }
 
 
